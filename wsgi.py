@@ -1,44 +1,53 @@
 import click, pytest, sys
-from flask.cli import with_appcontext, AppGroup
-
+from flask.cli import AppGroup, with_appcontext
 from App.database import db, get_migrate
-from App.models import User
 from App.main import create_app
-from App.controllers import ( create_user, get_all_users_json, get_all_users, initialize )
 
+# Import controllers
+from App.controllers import (
+    create_user,
+    get_all_users_json,
+    get_all_users,
+    initialize
+)
 
-# This commands file allow you to create convenient CLI commands for testing controllers
+# Import shift-specific functions
+from App.controllers.shift import (
+    create_shift,
+    get_all_shifts,
+    get_all_shifts_json,
+    clock_in,
+    clock_out,
+    weekly_report
+)
+
+from datetime import datetime
 
 app = create_app()
 migrate = get_migrate(app)
 
-# This command creates and initializes the database
-@app.cli.command("init", help="Creates and initializes the database")
+'''
+Database / Initialization Commands
+'''
+@app.cli.command("init")
 def init():
-    initialize()
-    print('database intialized')
+    result = initialize()
+    print("database initialized:", result)
 
 '''
-User Commands
+User Commands (group)
 '''
+user_cli = AppGroup('user', help='User object commands')
 
-# Commands can be organized using groups
-
-# create a group, it would be the first argument of the comand
-# eg : flask user <command>
-user_cli = AppGroup('user', help='User object commands') 
-
-# Then define the command and any parameters and annotate it with the group (@)
-@user_cli.command("create", help="Creates a user")
+@user_cli.command("create")
 @click.argument("username", default="rob")
 @click.argument("password", default="robpass")
-def create_user_command(username, password):
-    create_user(username, password)
-    print(f'{username} created!')
+@click.argument("role", default="staff")
+def create_user_command(username, password, role):
+    create_user(username, password, role)
+    print(f'{username} ({role}) created!')
 
-# this command will be : flask user create bob bobpass
-
-@user_cli.command("list", help="Lists users in the database")
+@user_cli.command("list")
 @click.argument("format", default="string")
 def list_user_command(format):
     if format == 'string':
@@ -46,15 +55,76 @@ def list_user_command(format):
     else:
         print(get_all_users_json())
 
-app.cli.add_command(user_cli) # add the group to the cli
+app.cli.add_command(user_cli)
+
+'''
+Shift Commands (group)
+'''
+shift_cli = AppGroup('shift', help='Shift object commands')
+
+@shift_cli.command("create")
+@click.argument("user_id", type=int)
+@click.argument("start_iso")
+@click.argument("end_iso")
+def create_shift_command(user_id, start_iso, end_iso):
+    start_time = datetime.fromisoformat(start_iso)
+    end_time = datetime.fromisoformat(end_iso)
+    shift = create_shift(user_id, start_time, end_time)
+    print("Shift created:", shift.get_json())
+
+@shift_cli.command("list")
+@click.argument("format", default="string")
+def list_shift_command(format):
+    if format == 'string':
+        print(get_all_shifts())
+    else:
+        print(get_all_shifts_json())
+
+@shift_cli.command("clockin")
+@click.argument("shift_id", type=int)
+def clockin_command(shift_id):
+    shift = clock_in(shift_id)
+    if shift:
+        print("Clocked in:", shift.get_json())
+    else:
+        print("Shift not found")
+
+@shift_cli.command("clockout")
+@click.argument("shift_id", type=int)
+def clockout_command(shift_id):
+    shift = clock_out(shift_id)
+    if shift:
+        print("Clocked out:", shift.get_json())
+    else:
+        print("Shift not found")
+
+@shift_cli.command("report")
+@click.argument("start_iso")
+@click.argument("end_iso")
+def report_command(start_iso, end_iso):
+    try:
+        start_dt = datetime.fromisoformat(start_iso)
+    except Exception:
+        start_dt = datetime.fromisoformat(start_iso + "T00:00:00")
+    try:
+        end_dt = datetime.fromisoformat(end_iso)
+    except Exception:
+        end_dt = datetime.fromisoformat(end_iso + "T23:59:59")
+    rpt = weekly_report(start_dt.date(), end_dt.date())
+    if not rpt:
+        print("No records")
+        return
+    for row in rpt:
+        print(f"Shift {row['shift_id']} user={row['user']} start={row['start_time']} end={row['end_time']} in={row['clock_in']} out={row['clock_out']} duration={row['duration']}")
+
+app.cli.add_command(shift_cli)
 
 '''
 Test Commands
 '''
+test = AppGroup('test', help='Testing commands')
 
-test = AppGroup('test', help='Testing commands') 
-
-@test.command("user", help="Run User tests")
+@test.command("user")
 @click.argument("type", default="all")
 def user_tests_command(type):
     if type == "unit":
@@ -63,6 +133,5 @@ def user_tests_command(type):
         sys.exit(pytest.main(["-k", "UserIntegrationTests"]))
     else:
         sys.exit(pytest.main(["-k", "App"]))
-    
 
 app.cli.add_command(test)

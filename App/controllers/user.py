@@ -1,8 +1,9 @@
 from App.models import User
 from App.database import db
 
-def create_user(username, password):
-    newuser = User(username=username, password=password)
+def create_user(username, password, role="staff"):
+    """Create and persist a new user. Returns the User instance."""
+    newuser = User(username=username, password=password, role=role)
     db.session.add(newuser)
     db.session.commit()
     return newuser
@@ -21,14 +22,15 @@ def get_all_users_json():
     users = get_all_users()
     if not users:
         return []
-    users = [user.get_json() for user in users]
-    return users
+    return [user.get_json() for user in users]
 
-def update_user(id, username):
+def update_user(id, username=None, role=None):
     user = get_user(id)
-    if user:
+    if not user:
+        return None
+    if username:
         user.username = username
-        # user is already in the session; no need to re-add
-        db.session.commit()
-        return True
-    return None
+    if role:
+        user.role = role
+    db.session.commit()
+    return user
